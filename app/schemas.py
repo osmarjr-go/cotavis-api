@@ -1,0 +1,76 @@
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+TipoLeitura = Literal["normal", "ondulacao", "especial"]
+StatusLeitura = Literal["processando", "aguardando_confirmacao", "confirmada"]
+Confianca = Literal["alta", "media"]
+SituacaoEspecial = Literal["rio-seco", "rio-cortado", "regua-seca", "regua-coberta"]
+ContatoComAgua = Literal["DETECTADO", "NAO_DETECTADO"]
+
+
+class LeituraOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    estacao_nome: str
+    estacao_codigo: str
+    observador: str
+    tipo: TipoLeitura
+    status: StatusLeitura
+    foto_url: str | None
+    latitude: float | None
+    longitude: float | None
+    capturado_em: datetime | None
+    distancia_estacao_m: float | None
+    localizacao_ok: bool | None
+    condicao_luz: str | None
+    cota_sugerida: float | None
+    confianca: Confianca | None
+    # resposta completa do motor de IA (seção 5.4 do documento técnico)
+    numero_identificador: str | None
+    limite_inferior_cm: int | None
+    limite_superior_cm: int | None
+    leitura_segmento_cm: int | None
+    contato_com_agua: ContatoComAgua | None
+    requer_confirmacao_humana: bool | None
+    cota_min: float | None
+    cota_max: float | None
+    cota_confirmada: float | None
+    situacao_especial: SituacaoEspecial | None
+    observacao: str | None
+    criado_em: datetime
+    confirmado_em: datetime | None
+    # nessa fase (modo mock, sem fila offline local) toda leitura que
+    # chegou na API já está, por definição, sincronizada
+    sincronizado: bool = True
+
+
+class LeituraConfirmarIn(BaseModel):
+    tipo: TipoLeitura = "normal"
+    cota_confirmada: float | None = None
+    cota_min: float | None = None
+    cota_max: float | None = None
+    situacao_especial: SituacaoEspecial | None = None
+    observacao: str | None = None
+    condicao_luz: str | None = None
+
+
+class ProblemaIn(BaseModel):
+    tipo: str
+    descricao: str | None = None
+    urgente: bool = False
+
+
+class ProblemaOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    estacao_nome: str
+    estacao_codigo: str
+    tipo: str
+    descricao: str | None
+    urgente: bool
+    foto_url: str | None
+    criado_em: datetime

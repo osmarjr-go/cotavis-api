@@ -1,0 +1,201 @@
+import asyncio
+from datetime import datetime, timezone
+
+from fastapi import Depends, FastAPI, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import models, schemas
+from .config import ESTACAO_ATUAL, TEMPO_PROCESSAMENTO_MOCK_S
+from .database import Base, engine, get_db
+from .geo import avaliar_localizacao
+from .mock_ai import executar_motor_ia
+
+Base.metadata.create_all(bind=engine)
+
+app = FastAPI(
+    title="CotaVis API (modo mock)",
+    description=(
+        "API do CotaVis — PI-1, Tecnologia em IA (SENAI FATESG). "
+        "Esta é a versão mock: os endpoints e o modelo de dados já são os "
+        "reais, mas a estimativa de cota ainda vem de uma função "
+        "determinística (app/mock_ai.py), não do pipeline de visão "
+        "computacional (que é trabalho de próximos períodos)."
+    ),
+    version="0.1.0",
+)
+
+# Liberado pra qualquer origem: em sala de aula o tablet acessa pelo IP
+# local da rede/hotspot, então não vale a pena restringir CORS aqui.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "estacao": ESTACAO_ATUAL["nome"]}
+
+
+def _detectar_mime(foto: UploadFile) -> str:
+    if foto.content_type:
+        return foto.content_type
+    if foto.filename and "." in foto.filename:
+        extensao = foto.filename.rsplit(".", 1)[-1].lower()
+        if extensao in ("jpg", "jpeg"):
+            return "image/jpeg"
+        if extensao == "png":
+            return "image/png"
+    return "image/jpeg"
+
+
+def _parse_capturado_em(capturedAt: str | None) -> datetime | None:
+    if not capturedAt:
+        return None
+    try:
+        return datetime.fromtimestamp(int(capturedAt) / 1000, tz=timezone.utc)
+    except (ValueError, OverflowError):
+        return None
+
+
+@app.post("/leituras", response_model=schemas.LeituraOut)
+async def criar_leitura(
+    foto: UploadFile,
+    latitude: str | None = Form(default=None),
+    longitude: str | None = Form(default=None),
+    capturedAt: str | None = Form(default=None),
+    db: Session = Depends(get_db),
+):
+    """
+    Recebe a foto + metadados capturados na tela de Captura, "processa"
+    (mock) e devolve a leitura já com a cota sugerida — equivalente ao
+    que a tela de Processando espera receber antes de ir pra Confirmação.
+    """
+    conteudo = await foto.read()
+    foto_mime = _detectar_mime(foto)
+
+    lat = float(latitude) if latitude else None
+    lon = float(longitude) if longitude else None
+    distancia, localizacao_ok = avaliar_localizacao(lat, lon)
+
+    # simula o tempo do processamento de imagem de verdade
+    await asyncio.sleep(TEMPO_PROCESSAMENTO_MOCK_S)
+
+    # chama o "motor de IA" (mock por enquanto — seção 5.4 do documento
+    # técnico) e já guarda a resposta completa dele, não só a cota
+    resultado_ia = executar_motor_ia(conteudo)
+
+    leitura = models.Leitura(
+        estacao_nome=ESTACAO_ATUAL["nome"],
+        estacao_codigo=ESTACAO_ATUAL["codigo"],
+        status="aguardando_confirmacao",
+        foto_dado=conteudo,
+        foto_mime=foto_mime,
+        latitude=lat,
+        longitude=lon,
+        capturado_em=_parse_capturado_em(capturedAt),
+        distancia_estacao_m=distancia,
+        localizacao_ok=localizacao_ok,
+        cota_sugerida=resultado_ia["cota_calculada_cm"],
+        confianca=resultado_ia["confianca_leitura"],
+        numero_identificador=resultado_ia["numero_identificador"],
+        limite_inferior_cm=resultado_ia["limite_inferior_cm"],
+        limite_superior_cm=resultado_ia["limite_superior_cm"],
+        leitura_segmento_cm=resultado_ia["leitura_segmento_cm"],
+        contato_com_agua=resultado_ia["contato_com_agua"],
+        requer_confirmacao_humana=resultado_ia["requer_confirmacao_humana"],
+    )
+    db.add(leitura)
+    db.commit()
+    db.refresh(leitura)
+
+    # só dá pra montar a rota da foto depois do insert, porque ela usa o
+    # id gerado pelo banco
+    leitura.foto_url = f"/leituras/{leitura.id}/foto"
+    db.commit()
+    db.refresh(leitura)
+    return leitura
+
+
+def _buscar_leitura_ou_404(db: Session, leitura_id: int) -> models.Leitura:
+    leitura = db.get(models.Leitura, leitura_id)
+    if leitura is None:
+        raise HTTPException(status_code=404, detail="Leitura não encontrada")
+    return leitura
+
+
+@app.post("/leituras/{leitura_id}/confirmar", response_model=schemas.LeituraOut)
+def confirmar_leitura(
+    leitura_id: int,
+    dados: schemas.LeituraConfirmarIn,
+    db: Session = Depends(get_db),
+):
+    leitura = _buscar_leitura_ou_404(db, leitura_id)
+
+    leitura.tipo = dados.tipo
+    leitura.condicao_luz = dados.condicao_luz
+    leitura.observacao = dados.observacao
+
+    if dados.tipo == "ondulacao":
+        leitura.cota_min = dados.cota_min
+        leitura.cota_max = dados.cota_max
+        if dados.cota_min is not None and dados.cota_max is not None:
+            # mesma fórmula da Cartilha do Observador: (mín. + máx.) ÷ 2
+            leitura.cota_confirmada = round((dados.cota_min + dados.cota_max) / 2, 1)
+    elif dados.tipo == "especial":
+        leitura.situacao_especial = dados.situacao_especial
+        leitura.cota_confirmada = None
+    else:
+        leitura.cota_confirmada = dados.cota_confirmada
+
+    leitura.status = "confirmada"
+    leitura.confirmado_em = datetime.now(timezone.utc)
+
+    db.commit()
+    db.refresh(leitura)
+    return leitura
+
+
+@app.get("/leituras", response_model=list[schemas.LeituraOut])
+def listar_leituras(limit: int = 50, db: Session = Depends(get_db)):
+    stmt = select(models.Leitura).order_by(models.Leitura.criado_em.desc()).limit(limit)
+    return db.execute(stmt).scalars().all()
+
+
+@app.get("/leituras/{leitura_id}", response_model=schemas.LeituraOut)
+def obter_leitura(leitura_id: int, db: Session = Depends(get_db)):
+    return _buscar_leitura_ou_404(db, leitura_id)
+
+
+@app.get("/leituras/{leitura_id}/foto")
+def obter_foto_leitura(leitura_id: int, db: Session = Depends(get_db)):
+    """Devolve os bytes da foto guardada no banco (campo `foto_url`)."""
+    leitura = _buscar_leitura_ou_404(db, leitura_id)
+    if not leitura.foto_dado:
+        raise HTTPException(status_code=404, detail="Foto não encontrada")
+    return Response(content=leitura.foto_dado, media_type=leitura.foto_mime or "image/jpeg")
+
+
+@app.post("/problemas", response_model=schemas.ProblemaOut)
+def reportar_problema(dados: schemas.ProblemaIn, db: Session = Depends(get_db)):
+    problema = models.Problema(
+        estacao_nome=ESTACAO_ATUAL["nome"],
+        estacao_codigo=ESTACAO_ATUAL["codigo"],
+        tipo=dados.tipo,
+        descricao=dados.descricao,
+        urgente=dados.urgente,
+    )
+    db.add(problema)
+    db.commit()
+    db.refresh(problema)
+    return problema
+
+
+@app.get("/problemas", response_model=list[schemas.ProblemaOut])
+def listar_problemas(limit: int = 50, db: Session = Depends(get_db)):
+    stmt = select(models.Problema).order_by(models.Problema.criado_em.desc()).limit(limit)
+    return db.execute(stmt).scalars().all()

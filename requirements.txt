@@ -1,0 +1,9 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+sqlalchemy>=2.0
+python-multipart>=0.0.9
+pydantic>=2.7
+
+# Opcional: só é necessário se você for usar PostgreSQL em vez do SQLite
+# (padrão, sem configuração nenhuma). Veja o README.md.
+psycopg2-binary>=2.9
