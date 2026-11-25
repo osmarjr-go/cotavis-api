@@ -29,6 +29,16 @@ DATABASE_URL = os.environ.get(
     f"sqlite:///{BASE_DIR / 'cotavis.db'}",
 )
 
+# Plataformas como o Render entregam a URL do Postgres sem indicar o
+# driver (ex.: "postgresql://..."). Sem isso, versões recentes do
+# SQLAlchemy tentam usar o driver "psycopg" (v3), que não instalamos —
+# instalamos "psycopg2-binary" (requirements.txt). Forçar o driver aqui
+# evita esse erro, não importa como a plataforma formata a string.
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg2://", 1)
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg2://", 1)
+
 # Mesma estação cadastrada em src/constants/station.ts do app, pra manter
 # os dois lados (API e app) de acordo enquanto só existe uma estação.
 ESTACAO_ATUAL = {
