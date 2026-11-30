@@ -205,6 +205,29 @@ def obter_resultado_motor_ia(leitura_id: int, db: Session = Depends(get_db)):
     }
 
 
+@app.delete("/admin/limpar-testes")
+def limpar_dados_de_teste(confirmar: str = "", db: Session = Depends(get_db)):
+    """
+    Apaga TODAS as leituras e problemas do banco — endpoint só para uso
+    durante os testes/demonstração do PI-1, não existiria assim num
+    sistema em produção de verdade. Exige `?confirmar=sim` na URL pra
+    evitar apagar os dados sem querer.
+    """
+    if confirmar != "sim":
+        raise HTTPException(
+            status_code=400,
+            detail="Chame com ?confirmar=sim para apagar todas as leituras e problemas",
+        )
+    leituras_apagadas = db.query(models.Leitura).delete()
+    problemas_apagados = db.query(models.Problema).delete()
+    db.commit()
+    return {
+        "status": "ok",
+        "leituras_apagadas": leituras_apagadas,
+        "problemas_apagados": problemas_apagados,
+    }
+
+
 @app.post("/problemas", response_model=schemas.ProblemaOut)
 def reportar_problema(dados: schemas.ProblemaIn, db: Session = Depends(get_db)):
     problema = models.Problema(
