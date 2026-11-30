@@ -57,6 +57,28 @@ class LeituraConfirmarIn(BaseModel):
     condicao_luz: str | None = None
 
 
+class MotorIAOut(BaseModel):
+    """
+    Resposta no formato exato da seção 5.4 do documento técnico — o
+    contrato que o Motor de IA real (YOLO11n/YOLO11s/YOLO26n + ensemble
+    WBF + OCR) vai seguir. Serve de "prova" pra apresentação: mostra que
+    a API já fala esse formato hoje (a partir do mock em app/mock_ai.py),
+    isolado dos campos de controle da leitura (status de confirmação,
+    GPS etc. — ver LeituraOut).
+    """
+
+    status: str
+    numero_identificador: str | None
+    limite_inferior_cm: int | None
+    limite_superior_cm: int | None
+    leitura_segmento_cm: int | None
+    cota_calculada_cm: float | None
+    cota_calculada_m: float | None
+    contato_com_agua: ContatoComAgua | None
+    confianca_leitura: Confianca | None
+    requer_confirmacao_humana: bool | None
+
+
 class ProblemaIn(BaseModel):
     tipo: str
     descricao: str | None = None

@@ -180,6 +180,31 @@ def obter_foto_leitura(leitura_id: int, db: Session = Depends(get_db)):
     return Response(content=leitura.foto_dado, media_type=leitura.foto_mime or "image/jpeg")
 
 
+@app.get("/leituras/{leitura_id}/motor-ia", response_model=schemas.MotorIAOut)
+def obter_resultado_motor_ia(leitura_id: int, db: Session = Depends(get_db)):
+    """
+    Devolve só a resposta do motor de IA — no formato exato da seção 5.4
+    do documento técnico, sem os campos de controle da leitura (status de
+    confirmação, GPS etc.). Pensado pra demonstração ao vivo: mostra,
+    isolado, o contrato que o pipeline real de visão computacional vai
+    seguir (hoje preenchido pelo mock em app/mock_ai.py).
+    """
+    leitura = _buscar_leitura_ou_404(db, leitura_id)
+    cota = leitura.cota_sugerida
+    return {
+        "status": "AGUARDANDO_CONFIRMACAO" if leitura.requer_confirmacao_humana else "OK",
+        "numero_identificador": leitura.numero_identificador,
+        "limite_inferior_cm": leitura.limite_inferior_cm,
+        "limite_superior_cm": leitura.limite_superior_cm,
+        "leitura_segmento_cm": leitura.leitura_segmento_cm,
+        "cota_calculada_cm": cota,
+        "cota_calculada_m": round(cota / 100, 2) if cota is not None else None,
+        "contato_com_agua": leitura.contato_com_agua,
+        "confianca_leitura": leitura.confianca,
+        "requer_confirmacao_humana": leitura.requer_confirmacao_humana,
+    }
+
+
 @app.post("/problemas", response_model=schemas.ProblemaOut)
 def reportar_problema(dados: schemas.ProblemaIn, db: Session = Depends(get_db)):
     problema = models.Problema(
