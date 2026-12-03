@@ -1,7 +1,9 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
+
+from .seguranca import validar_senha_forte
 
 TipoLeitura = Literal["normal", "ondulacao", "especial"]
 StatusLeitura = Literal["processando", "aguardando_confirmacao", "confirmada"]
@@ -77,6 +79,35 @@ class MotorIAOut(BaseModel):
     contato_com_agua: ContatoComAgua | None
     confianca_leitura: Confianca | None
     requer_confirmacao_humana: bool | None
+
+
+class ObservadorCadastroIn(BaseModel):
+    matricula: str
+    nome: str
+    senha: str
+
+    @field_validator("senha")
+    @classmethod
+    def _senha_forte(cls, valor: str) -> str:
+        erro = validar_senha_forte(valor)
+        if erro:
+            raise ValueError(erro)
+        return valor
+
+
+class ObservadorOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    matricula: str
+    nome: str
+    ativo: bool
+    criado_em: datetime
+
+
+class LoginIn(BaseModel):
+    matricula: str
+    senha: str
 
 
 class ProblemaIn(BaseModel):

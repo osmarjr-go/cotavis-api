@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, FastAPI, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,6 +12,7 @@ from .config import ESTACAO_ATUAL, TEMPO_PROCESSAMENTO_MOCK_S
 from .database import Base, engine, get_db
 from .geo import avaliar_localizacao
 from .mock_ai import executar_motor_ia
+from .seguranca import gerar_hash_senha, verificar_senha
 
 Base.metadata.create_all(bind=engine)
 
@@ -60,6 +61,82 @@ def _parse_capturado_em(capturedAt: str | None) -> datetime | None:
         return datetime.fromtimestamp(int(capturedAt) / 1000, tz=timezone.utc)
     except (ValueError, OverflowError):
         return None
+
+
+@app.post("/observadores", response_model=schemas.ObservadorOut)
+def cadastrar_observador(dados: schemas.ObservadorCadastroIn, db: Session = Depends(get_db)):
+    """
+    Cadastro de observador — feito manualmente aqui pelo `/docs`, não por
+    uma tela do app: o observador já vem cadastrado pela ANA (quem
+    contrata os observadores). O app só consome `POST /login` em cima
+    desse cadastro.
+    """
+    ja_existe = db.execute(
+        select(models.Observador).where(models.Observador.matricula == dados.matricula)
+    ).scalar_one_or_none()
+    if ja_existe is not None:
+        raise HTTPException(status_code=400, detail="Já existe um observador com essa matrícula")
+
+    observador = models.Observador(
+        matricula=dados.matricula,
+        nome=dados.nome,
+        senha_hash=gerar_hash_senha(dados.senha),
+    )
+    db.add(observador)
+    db.commit()
+    db.refresh(observador)
+    return observador
+
+
+# proteção contra força bruta: depois de várias senhas erradas seguidas,
+# a conta fica temporariamente bloqueada antes de aceitar nova tentativa
+LIMITE_TENTATIVAS_LOGIN = 5
+BLOQUEIO_LOGIN_MINUTOS = 15
+
+
+@app.post("/login", response_model=schemas.ObservadorOut)
+def login(dados: schemas.LoginIn, db: Session = Depends(get_db)):
+    """
+    Tela de Login do app — valida matrícula + senha contra o cadastro.
+
+    Depois de `LIMITE_TENTATIVAS_LOGIN` senhas erradas seguidas, bloqueia a
+    conta por `BLOQUEIO_LOGIN_MINUTOS` minutos (dificulta tentar adivinhar
+    a senha por força bruta). Autenticação em dois fatores (2FA) ficou
+    combinada como próximo passo, fora do escopo deste PI.
+    """
+    observador = db.execute(
+        select(models.Observador).where(models.Observador.matricula == dados.matricula)
+    ).scalar_one_or_none()
+
+    agora = datetime.now(timezone.utc)
+
+    if observador is not None and observador.bloqueado_ate is not None and observador.bloqueado_ate > agora:
+        minutos_restantes = max(1, int((observador.bloqueado_ate - agora).total_seconds() // 60) + 1)
+        raise HTTPException(
+            status_code=403,
+            detail=f"Conta bloqueada por excesso de tentativas. Tente novamente em {minutos_restantes} min.",
+        )
+
+    senha_confere = (
+        observador is not None
+        and observador.ativo
+        and verificar_senha(dados.senha, observador.senha_hash)
+    )
+
+    if not senha_confere:
+        if observador is not None:
+            observador.tentativas_falhas += 1
+            if observador.tentativas_falhas >= LIMITE_TENTATIVAS_LOGIN:
+                observador.bloqueado_ate = agora + timedelta(minutes=BLOQUEIO_LOGIN_MINUTOS)
+                observador.tentativas_falhas = 0
+            db.commit()
+        raise HTTPException(status_code=401, detail="Matrícula ou senha incorretos")
+
+    observador.tentativas_falhas = 0
+    observador.bloqueado_ate = None
+    db.commit()
+    db.refresh(observador)
+    return observador
 
 
 @app.post("/leituras", response_model=schemas.LeituraOut)

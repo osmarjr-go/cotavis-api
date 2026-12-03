@@ -74,6 +74,28 @@ class Leitura(Base):
     confirmado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class Observador(Base):
+    """
+    Observador cadastrado — quem faz as leituras em campo. O cadastro em
+    si (matrícula, nome, senha) é feito manualmente pela API (`/docs`),
+    porque o observador já vem contratado/cadastrado pelo sistema da ANA;
+    o app só usa isso pra validar o login (`POST /login`).
+    """
+
+    __tablename__ = "observadores"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    matricula: Mapped[str] = mapped_column(String, unique=True, index=True)
+    nome: Mapped[str] = mapped_column(String)
+    senha_hash: Mapped[str] = mapped_column(String)
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_agora)
+
+    # proteção contra força bruta no login — ver POST /login em main.py
+    tentativas_falhas: Mapped[int] = mapped_column(Integer, default=0)
+    bloqueado_ate: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class Problema(Base):
     __tablename__ = "problemas"
 
