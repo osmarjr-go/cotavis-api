@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import Depends, FastAPI, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from . import models, schemas
@@ -295,8 +295,14 @@ def limpar_dados_de_teste(confirmar: str = "", db: Session = Depends(get_db)):
             status_code=400,
             detail="Chame com ?confirmar=sim para apagar todas as leituras e problemas",
         )
-    leituras_apagadas = db.query(models.Leitura).delete()
-    problemas_apagados = db.query(models.Problema).delete()
+    leituras_apagadas = db.query(models.Leitura).count()
+    problemas_apagados = db.query(models.Problema).count()
+    # TRUNCATE em vez de DELETE: além de apagar as linhas, reinicia o
+    # contador de id (RESTART IDENTITY) — importante pra demonstração,
+    # pra próxima leitura nascer com id 1 de novo, não continuar de onde
+    # parou. Não afeta a tabela de observadores (cadastro/login seguem
+    # intactos).
+    db.execute(text("TRUNCATE TABLE leituras, problemas RESTART IDENTITY"))
     db.commit()
     return {
         "status": "ok",
